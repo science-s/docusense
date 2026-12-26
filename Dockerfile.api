@@ -1,0 +1,50 @@
+# Image de PRODUCTION de l'API DocuSense (TP intégrateur) : celle qui tourne sur Azure.
+#
+# Différences avec le Dockerfile de docker-compose (API + interface + LLM en local) :
+# - uniquement l'API : ni Streamlit, ni outils de développement (image plus petite et plus sûre) ;
+# - le modèle copié est celui que le job « training » a VALIDÉ (il remplace le fichier du dépôt
+#   juste avant la construction de l'image, dans GitHub Actions) ;
+# - pas de LLM : sur Azure (plan F1, 1 Go de mémoire), l'extraction utilise les règles seules.
+#
+#   docker build -f Dockerfile.api -t docusense-api .
+#   docker run --rm -p 8000:8000 -e SECRET_KEY=... docusense-api
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+# Tesseract avec le français et l'anglais (l'OCR) ; libglib : nécessaire à OpenCV
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-fra tesseract-ocr-eng libglib2.0-0 \
+ && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+# Les bibliothèques d'abord (couche gardée en cache tant que ces fichiers ne changent pas).
+# --only-binary=:all: : uniquement des paquets précompilés (« wheels ») ; aucun script
+# d'installation téléchargé n'est exécuté pendant la construction (sécurité).
+# -c requirements-lock.txt : VERROUILLAGE. requirements.txt fige nos 19 bibliothèques ;
+# le fichier de verrouillage fige aussi TOUTES leurs dépendances (scipy, pydantic...).
+# Deux constructions, à des mois d'intervalle, installent exactement les mêmes versions.
+COPY requirements.txt requirements-lock.txt ./
+RUN pip install --only-binary=:all: -r requirements.txt -c requirements-lock.txt
+
+# Le code de l'API et le modèle de classification (rien d'autre)
+COPY backend/app/ backend/app/
+COPY backend/models/tfidf_classifier.joblib backend/models/tfidf_classifier.joblib
+
+# Réglages de production (modifiables dans les « paramètres d'application » d'Azure)
+ENV TESSERACT_CMD=tesseract \
+    EXTRACTOR=rules \
+    DATABASE_URL=sqlite:////data/documind.db \
+    STORAGE_DIR=/data/storage
+
+# On ne fait pas tourner l'application en administrateur (root)
+RUN useradd --create-home --uid 1000 documind \
+ && mkdir -p /data/storage && chown -R documind /data
+USER documind
+
+EXPOSE 8000
+CMD ["uvicorn", "app.main:app", "--app-dir", "backend", "--host", "0.0.0.0", "--port", "8000"]

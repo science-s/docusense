@@ -37,3 +37,4 @@ htmlcov/
 .ruff_cache/
 reports/
 *.jtl
+jmeter.log
