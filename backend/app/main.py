@@ -21,6 +21,11 @@ from app.db.session import init_db
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()  # au démarrage : crée les tables manquantes (sans toucher aux données)
+    # Préchauffage (TP intégrateur, test de charge) : le modèle TF-IDF est chargé et les
+    # vérifications lentes de /api/health sont faites AVANT la première requête. Sinon les
+    # premiers utilisateurs attendraient tous en même temps le chargement (plusieurs secondes).
+    classify.get_text_classifier()
+    health.warm_up()
     yield  # le serveur tourne ; rien à faire à l'arrêt
 
 

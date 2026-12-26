@@ -18,6 +18,7 @@ from sqlalchemy.orm import sessionmaker  # noqa: E402
 
 from app.ai import llm_client  # noqa: E402
 from app.ai.extraction.base import ExtractionResult, FieldValue  # noqa: E402
+from app.api import health as health_api  # noqa: E402
 from app.api.deps import get_db, get_session_factory, get_storage_dir  # noqa: E402
 from app.db.session import init_db, make_engine  # noqa: E402
 from app.main import app  # noqa: E402
@@ -50,8 +51,10 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(
         llm_client, "is_available", lambda: False
     )  # pas d'appel à Ollama
+    health_api.reset_cache()  # chaque test mesure l'état lui-même (Ollama « éteint » ici)
     yield TestClient(app)
     app.dependency_overrides.clear()
+    health_api.reset_cache()
     engine.dispose()
 
 

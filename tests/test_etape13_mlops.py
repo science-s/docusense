@@ -78,3 +78,43 @@ def test_classify_avec_le_vrai_modele(client):
     r = client.post("/api/classify", json={"text": texte})
     assert r.status_code == 200
     assert r.json()["categorie"] == "facture"
+
+
+def test_health_garde_les_verifications_lentes_en_cache(client, monkeypatch):
+    """Ollama n'est interrogé qu'UNE fois, même si /api/health est appelée 20 fois."""
+    from app.ai import llm_client
+
+    appels = []
+    monkeypatch.setattr(llm_client, "is_available", lambda: appels.append(1) or False)
+    for _ in range(20):
+        assert client.get("/api/health").status_code == 200
+    assert len(appels) == 1
+
+
+def test_health_recalcule_apres_expiration(client, monkeypatch):
+    from app.ai import llm_client
+    from app.api import health
+
+    monkeypatch.setattr(health, "CACHE_SECONDS", 0.0)  # cache expiré à chaque appel
+    appels = []
+    monkeypatch.setattr(llm_client, "is_available", lambda: appels.append(1) or False)
+    client.get("/api/health")
+    client.get("/api/health")
+    assert len(appels) == 2
+
+
+def test_demarrage_prechauffe_le_modele_et_l_etat(monkeypatch):
+    """Le démarrage (lifespan) charge le modèle et fait les vérifications lentes."""
+    from fastapi.testclient import TestClient
+
+    from app.ai import llm_client
+    from app.api import health
+
+    health.reset_cache()
+    monkeypatch.setattr(llm_client, "is_available", lambda: False)
+    monkeypatch.setattr(
+        "app.main.init_db", lambda: None
+    )  # ne touche à aucune vraie base
+    with TestClient(app):  # « with » : FastAPI exécute le démarrage (lifespan)
+        assert {"tesseract", "ollama"} <= set(health._CACHE)
+    health.reset_cache()
