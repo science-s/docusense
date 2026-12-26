@@ -34,32 +34,43 @@ from app.ai.classification.base import (
     clean_for_classification,
 )
 
+# Hyperparamètres par défaut : ceux du modèle de l'étape 11 (F1 macro réel 0,86).
+# Le job « training » du pipeline peut les changer (TP, partie 11 : « modifier les hyperparamètres »).
+DEFAULT_PARAMS = {"C": 5.0, "max_features": 30000, "min_df": 2}
 
-def build_pipeline() -> Pipeline:
+
+def build_pipeline(
+    C: float = DEFAULT_PARAMS["C"],
+    max_features: int = DEFAULT_PARAMS["max_features"],
+    min_df: int = DEFAULT_PARAMS["min_df"],
+) -> Pipeline:
     features = FeatureUnion(
         [
             # mots seuls et paires de mots (« total ttc »), présents dans au moins 2 documents
-            ("words", TfidfVectorizer(ngram_range=(1, 2), min_df=2, sublinear_tf=True)),
+            (
+                "words",
+                TfidfVectorizer(ngram_range=(1, 2), min_df=min_df, sublinear_tf=True),
+            ),
             # morceaux de 3 à 5 caractères, pris à l'intérieur des mots
             (
                 "chars",
                 TfidfVectorizer(
                     analyzer="char_wb",
                     ngram_range=(3, 5),
-                    min_df=2,
+                    min_df=min_df,
                     sublinear_tf=True,
-                    max_features=30000,
+                    max_features=max_features,
                 ),
             ),
         ]
     )
     # class_weight="balanced" : chaque catégorie compte autant, même si elle a moins d'exemples
-    clf = LogisticRegression(max_iter=2000, C=5.0, class_weight="balanced")
+    clf = LogisticRegression(max_iter=2000, C=C, class_weight="balanced")
     return Pipeline([("features", features), ("clf", clf)])
 
 
-def train(texts: list[str], labels: list[str]) -> Pipeline:
-    pipe = build_pipeline()
+def train(texts: list[str], labels: list[str], **params) -> Pipeline:
+    pipe = build_pipeline(**params)
     pipe.fit([clean_for_classification(t) for t in texts], labels)
     return pipe
 

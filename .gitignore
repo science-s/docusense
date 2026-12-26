@@ -21,6 +21,9 @@ n8n/depot/
 
 # Étape 11 : jeux publics (recréés par data/public/download.py) et vérités terrain des documents réels (données personnelles)
 data/public/*/
+# ... SAUF leurs textes OCR (légers), nécessaires au job « training » du pipeline CI/CD
+!data/public/extra/
+!data/public/eval/
 data/real/**/*.json
 data/real/**/*.jpeg
 
