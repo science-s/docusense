@@ -25,6 +25,7 @@ from app.ai.extraction.validators import (
     validate,
 )
 from app.config import settings
+from app.core.metrics import DOCUMENTS
 from app.db import crud
 from app.db.models import Document, User
 from app.services import storage
@@ -121,6 +122,7 @@ def process_document(db: Session, doc: Document) -> Document:
         a = analyze_file(Path(doc.stored_path), doc.mime_type)
     except Exception as exc:  # on garde la trace au lieu de planter
         crud.mark_error(db, doc, f"{type(exc).__name__} : {exc}")
+        DOCUMENTS.labels(statut="erreur", categorie="aucune").inc()
         return doc
     crud.save_analysis(
         db,
@@ -136,6 +138,7 @@ def process_document(db: Session, doc: Document) -> Document:
         overall_confidence=a.overall_confidence,
         needs_review=a.needs_review,
     )
+    DOCUMENTS.labels(statut=doc.status.value, categorie=a.category).inc()
     return doc
 
 

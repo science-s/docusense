@@ -12,8 +12,9 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.responses import RedirectResponse
+from prometheus_fastapi_instrumentator import Instrumentator
 
-from app.api import auth, documents, health, integrations, reports
+from app.api import auth, classify, documents, health, integrations, reports
 from app.db.session import init_db
 
 
@@ -36,6 +37,15 @@ app.include_router(auth.router)
 app.include_router(documents.router)
 app.include_router(reports.router)
 app.include_router(integrations.router)
+app.include_router(classify.router)
+
+# Monitoring (TP intégrateur) : /metrics, au format texte de Prometheus. On y trouve
+# automatiquement le nombre de requêtes et leur durée par route et par code de réponse
+# (http_requests_total, http_request_duration_seconds), plus nos métriques métier
+# (app/core/metrics.py). Hors du schéma /docs : ce n'est pas une route pour les humains.
+Instrumentator().instrument(app).expose(
+    app, endpoint="/metrics", include_in_schema=False
+)
 
 
 @app.get("/", include_in_schema=False)
