@@ -1,0 +1,257 @@
+# Pipeline CI/CD + MLOps de DocuSense (TP intégrateur).
+#
+#   quality ─┐
+#            ├─> sonarqube ─> training ─> performance ─> deploy (main uniquement) ─> smoke tests
+#   tests ───┘
+#
+# Chaque job ne démarre que si les précédents ont RÉUSSI : un code mal formaté, un test
+# cassé, un Quality Gate refusé, un modèle trop faible ou une API trop lente empêchent
+# le déploiement sur Azure.
+name: CI-CD DocuSense
+
+on:
+  push:
+    branches: [main, mlops-cicd]
+  pull_request:
+    branches: [main]
+  workflow_dispatch: # bouton « Run workflow » dans l'onglet Actions
+
+# Un seul pipeline à la fois par branche : un nouveau push annule l'exécution en cours
+concurrency:
+  group: ci-cd-${{ github.ref }}
+  cancel-in-progress: true
+
+# Droits minimaux par défaut (le job deploy demande en plus ce dont il a besoin)
+permissions:
+  contents: read
+
+env:
+  PYTHON_VERSION: "3.12" # la version de production (Dockerfile.api)
+  JMETER_VERSION: "5.6.3"
+  IMAGE: ghcr.io/science-s/docusense-api
+
+jobs:
+  # ------------------------------------------------------------------ 1. qualité du code
+  quality:
+    name: Qualité (Ruff + Black)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Installer Ruff et Black (mêmes versions que requirements-dev.txt)
+        run: pip install ruff==0.17.8 black==26.12.0
+      - name: Ruff (analyse statique)
+        run: ruff check .
+      - name: Black (formatage, sans rien modifier)
+        run: black --check .
+
+  # ------------------------------------------------------------------ 2. tests unitaires
+  tests:
+    name: Tests (Pytest + couverture)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Installer Tesseract (pour que les tests OCR tournent vraiment)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-fra tesseract-ocr-eng
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - name: Installer les dépendances de développement
+        run: pip install -r requirements-dev.txt
+      - name: Pytest avec mesure de couverture
+        run: >
+          python -m pytest -q --cov --cov-report=term
+          --cov-report=xml:coverage.xml --junitxml=pytest-report.xml
+      - name: Publier les rapports (lus par le job sonarqube)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rapports-tests
+          path: |
+            coverage.xml
+            pytest-report.xml
+
+  # ------------------------------------------------------------------ 3. SonarQube Cloud
+  sonarqube:
+    name: SonarQube (Quality Gate)
+    needs: [quality, tests]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0 # tout l'historique : SonarQube distingue le code NOUVEAU de l'ancien
+      - name: Récupérer coverage.xml et pytest-report.xml
+        uses: actions/download-artifact@v4
+        with:
+          name: rapports-tests
+      - name: Analyse SonarQube Cloud (attend le verdict du Quality Gate)
+        uses: SonarSource/sonarqube-scan-action@v8
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+
+  # ------------------------------------------------------------------ 4. entraînement MLflow
+  training:
+    name: Entraînement + validation (MLflow)
+    needs: sonarqube
+    runs-on: ubuntu-latest
+    env:
+      F1_MIN: "0.80" # seuil de validation : sous ce F1 macro, le modèle est refusé
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - name: Installer les dépendances
+        run: pip install -r requirements-dev.txt
+      - name: Régénérer les documents synthétiques (identiques grâce à la graine)
+        run: python data/generator/generate.py --out data/synthetic --train 30 --test 12 --seed 42
+      - name: Entraîner, évaluer, suivre dans MLflow et VALIDER
+        run: python -m experiments.train_classifier --output model/tfidf_classifier.joblib
+      - name: Publier le modèle validé
+        uses: actions/upload-artifact@v4
+        with:
+          name: modele-valide
+          path: model/tfidf_classifier.joblib
+      - name: Publier le suivi MLflow (base + artefacts)
+        if: always() # même si le modèle est refusé : on garde la trace de l'essai
+        uses: actions/upload-artifact@v4
+        with:
+          name: mlflow
+          path: |
+            mlflow.db
+            mlruns/
+            mlartifacts/
+          if-no-files-found: ignore
+
+  # ------------------------------------------------------------------ 5. test de charge
+  performance:
+    name: Performance (JMeter)
+    needs: training
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - name: Installer les dépendances de PRODUCTION (comme sur Azure)
+        run: pip install -r requirements.txt -c requirements-lock.txt
+      - name: Utiliser le modèle validé par le job training
+        uses: actions/download-artifact@v4
+        with:
+          name: modele-valide
+          path: backend/models/
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Mettre JMeter en cache
+        id: cache-jmeter
+        uses: actions/cache@v4
+        with:
+          path: apache-jmeter-${{ env.JMETER_VERSION }}
+          key: jmeter-${{ env.JMETER_VERSION }}
+      - name: Télécharger JMeter
+        if: steps.cache-jmeter.outputs.cache-hit != 'true'
+        run: |
+          curl -sSfL -o jmeter.tgz https://archive.apache.org/dist/jmeter/binaries/apache-jmeter-${JMETER_VERSION}.tgz
+          tar -xzf jmeter.tgz
+      - name: Démarrer l'API en arrière-plan
+        run: |
+          mkdir -p reports
+          nohup uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000 > reports/api.log 2>&1 &
+          for i in $(seq 1 30); do
+            curl -sf http://127.0.0.1:8000/api/health > /dev/null && echo "API prête" && exit 0
+            sleep 2
+          done
+          echo "L'API n'a pas démarré" && cat reports/api.log && exit 1
+      - name: Test de charge (20 utilisateurs, 5 s, 10 itérations)
+        run: >
+          apache-jmeter-${JMETER_VERSION}/bin/jmeter -n -t performance/load_test.jmx
+          -l reports/results.jtl -Jjmeter.save.saveservice.output_format=csv
+          -e -o reports/html
+      - name: Vérifier les seuils (erreurs <= 1 %, P95 <= 500 ms)
+        run: python performance/check_results.py reports/results.jtl --max-error-rate 1 --max-p95-ms 500
+      - name: Publier les rapports JMeter
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rapports-jmeter
+          path: reports/
+
+  # ------------------------------------------------------------------ 6. déploiement Azure
+  deploy:
+    name: Déploiement Azure + smoke tests
+    needs: performance
+    # Seulement après un push (ou un lancement manuel) sur main : jamais pour une branche ou une PR
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    environment:
+      name: production # doit correspondre à l'identifiant fédéré créé dans Azure
+      url: ${{ vars.AZURE_WEBAPP_URL }}
+    permissions:
+      contents: read
+      packages: write # publier l'image dans GitHub Container Registry
+      id-token: write # OIDC : obtenir le jeton signé qui prouve l'identité du job à Azure
+    steps:
+      - uses: actions/checkout@v6
+      - name: Mettre dans l'image le modèle validé par le job training
+        uses: actions/download-artifact@v4
+        with:
+          name: modele-valide
+          path: backend/models/
+      - name: Connexion à GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Construire et publier l'image de production
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.api
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:${{ github.sha }}
+            ${{ env.IMAGE }}:latest
+      - name: Connexion à Azure (OIDC, sans mot de passe)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Déployer l'image sur Azure App Service
+        uses: azure/webapps-deploy@v3
+        with:
+          app-name: ${{ vars.AZURE_WEBAPP_NAME }}
+          images: ${{ env.IMAGE }}:${{ github.sha }}
+      - name: Smoke tests (l'application en ligne répond-elle vraiment ?)
+        env:
+          URL: ${{ vars.AZURE_WEBAPP_URL }}
+        run: |
+          # Azure télécharge l'image puis redémarre : on attend jusqu'à 15 minutes
+          for i in $(seq 1 90); do
+            if curl -sf --max-time 20 "$URL/api/health" -o health.json; then break; fi
+            echo "Pas encore prête ($i/90)..." && sleep 10
+          done
+          echo "--- /api/health" && cat health.json && echo
+          python3 -c "import json; h=json.load(open('health.json')); c=h['composants']; assert h['status'] in ('ok','degrade'), h; assert c['classifieur']['ok'] and c['tesseract']['ok'], c"
+          echo "--- /metrics"
+          curl -sf --max-time 20 "$URL/metrics" | grep -m 3 "http_requests_total"
+          echo "--- /api/classify"
+          curl -sf --max-time 20 -X POST "$URL/api/classify" -H "Content-Type: application/json" \
+            -d '{"text": "FACTURE N° 2024-17  Total HT 1 000,00  TVA 20 %  Total TTC 1 200,00 DH"}' | tee classify.json
+          echo
+          python3 -c "import json; r=json.load(open('classify.json')); assert r['categorie']=='facture', r"
+          echo "Smoke tests réussis : l'application en ligne fonctionne."
