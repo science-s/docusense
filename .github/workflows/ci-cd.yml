@@ -159,7 +159,7 @@ jobs:
         with:
           name: modele-valide
           path: backend/models/
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
