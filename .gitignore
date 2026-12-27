@@ -21,5 +21,20 @@ n8n/depot/
 
 # Étape 11 : jeux publics (recréés par data/public/download.py) et vérités terrain des documents réels (données personnelles)
 data/public/*/
+# ... SAUF leurs textes OCR (légers), nécessaires au job « training » du pipeline CI/CD
+!data/public/extra/
+!data/public/eval/
 data/real/**/*.json
 data/real/**/*.jpeg
+
+# TP intégrateur (MLOps) : fichiers produits par les outils, jamais publiés
+mlruns/
+mlflow.db
+.coverage
+coverage.xml
+pytest-report.xml
+htmlcov/
+.ruff_cache/
+reports/
+*.jtl
+jmeter.log

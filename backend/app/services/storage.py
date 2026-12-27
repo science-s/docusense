@@ -8,6 +8,7 @@ Trois règles de sécurité :
    un nom comme « ../../config.py » ne peut donc pas écrire ailleurs que dans le dossier prévu.
 L'empreinte SHA-256 sert à détecter un fichier déjà importé.
 """
+
 import hashlib
 import uuid
 from dataclasses import dataclass
@@ -21,6 +22,7 @@ SIGNATURES = [
     (b"\x89PNG\r\n\x1a\n", "image/png", ".png"),
     (b"\xff\xd8\xff", "image/jpeg", ".jpg"),
 ]
+ALLOWED_EXTENSIONS = {ext for _, _, ext in SIGNATURES}
 
 
 class UnsupportedFile(ValueError):
@@ -57,14 +59,24 @@ def inspect_bytes(data: bytes, max_mb: int | None = None) -> FileInfo:
     for signature, mime, ext in SIGNATURES:
         if data.startswith(signature):
             return FileInfo(mime, ext, len(data), hashlib.sha256(data).hexdigest())
-    raise UnsupportedType("Type de fichier non pris en charge : PDF, PNG ou JPEG uniquement.")
+    raise UnsupportedType(
+        "Type de fichier non pris en charge : PDF, PNG ou JPEG uniquement."
+    )
 
 
 def save_bytes(data: bytes, extension: str, folder: Path | None = None) -> Path:
-    """Écrit le fichier sous un nom aléatoire dans le dossier de stockage et renvoie son chemin."""
-    folder = Path(folder or settings.storage_dir)
+    """Écrit le fichier sous un nom aléatoire dans le dossier de stockage et renvoie son chemin.
+
+    Défense en profondeur contre la traversée de répertoire (« ../ ») : l'extension doit
+    venir de la liste fixe SIGNATURES, et le chemin final doit rester DANS le dossier prévu.
+    """
+    if extension not in ALLOWED_EXTENSIONS:
+        raise UnsupportedType(f"Extension refusée : {extension!r}")
+    folder = Path(folder or settings.storage_dir).resolve()
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f"{uuid.uuid4().hex}{extension}"
+    path = (folder / f"{uuid.uuid4().hex}{extension}").resolve()
+    if path.parent != folder:
+        raise UnsupportedFile("Chemin de stockage invalide.")
     path.write_bytes(data)
     return path
 

@@ -14,3 +14,13 @@ tests
 n8n
 docs
 scripts
+# TP intégrateur : fichiers produits par les outils MLOps (jamais dans une image)
+mlruns
+mlflow.db
+reports
+performance
+jmeter.log
+coverage.xml
+pytest-report.xml
+.coverage
+.ruff_cache
