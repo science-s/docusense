@@ -37,7 +37,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: ${{ env.PYTHON_VERSION }}
       - name: Installer Ruff et Black (mêmes versions que requirements-dev.txt)
@@ -57,7 +57,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-fra tesseract-ocr-eng
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
@@ -70,7 +70,7 @@ jobs:
           --cov-report=xml:coverage.xml --junitxml=pytest-report.xml
       - name: Publier les rapports (lus par le job sonarqube)
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: rapports-tests
           path: |
@@ -81,13 +81,16 @@ jobs:
   sonarqube:
     name: SonarQube (Quality Gate)
     needs: [quality, tests]
+    # Le plan gratuit de SonarQube Cloud ne donne accès qu'aux résultats de la branche
+    # principale : on analyse donc main, la seule branche qui déploie en production.
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0 # tout l'historique : SonarQube distingue le code NOUVEAU de l'ancien
       - name: Récupérer coverage.xml et pytest-report.xml
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: rapports-tests
       - name: Analyse SonarQube Cloud (attend le verdict du Quality Gate)
@@ -99,13 +102,15 @@ jobs:
   # ------------------------------------------------------------------ 4. entraînement MLflow
   training:
     name: Entraînement + validation (MLflow)
-    needs: sonarqube
+    needs: [quality, tests, sonarqube]
+    # Continue si AUCUN job précédent n'a échoué (sonarqube est « sauté » hors de main)
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-latest
     env:
       F1_MIN: "0.80" # seuil de validation : sous ce F1 macro, le modèle est refusé
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
@@ -117,13 +122,13 @@ jobs:
       - name: Entraîner, évaluer, suivre dans MLflow et VALIDER
         run: python -m experiments.train_classifier --output model/tfidf_classifier.joblib
       - name: Publier le modèle validé
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: modele-valide
           path: model/tfidf_classifier.joblib
       - name: Publier le suivi MLflow (base + artefacts)
         if: always() # même si le modèle est refusé : on garde la trace de l'essai
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: mlflow
           path: |
@@ -139,7 +144,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
@@ -147,7 +152,7 @@ jobs:
       - name: Installer les dépendances de PRODUCTION (comme sur Azure)
         run: pip install -r requirements.txt -c requirements-lock.txt
       - name: Utiliser le modèle validé par le job training
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: modele-valide
           path: backend/models/
@@ -184,7 +189,7 @@ jobs:
         run: python performance/check_results.py reports/results.jtl --max-error-rate 1 --max-p95-ms 500
       - name: Publier les rapports JMeter
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: rapports-jmeter
           path: reports/
@@ -206,7 +211,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - name: Mettre dans l'image le modèle validé par le job training
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: modele-valide
           path: backend/models/

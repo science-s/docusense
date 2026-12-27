@@ -1,8 +1,17 @@
 """Tests du script qui juge le test de charge JMeter (performance/check_results.py)."""
 
+import pytest
+
 from performance.check_results import main, percentile
 
 ENTETE = "timeStamp,elapsed,label,responseCode,responseMessage,threadName,success\n"
+
+
+@pytest.fixture(autouse=True)
+def sans_resume_github(monkeypatch):
+    """Dans GitHub Actions, check_results.py écrit dans le résumé de l'exécution : ces faux
+    résultats de test ne doivent pas s'y afficher comme un vrai test de charge."""
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
 
 
 def _jtl(tmp_path, lignes):
