@@ -141,6 +141,9 @@ jobs:
   performance:
     name: Performance (JMeter)
     needs: training
+    # Même règle : un job « sauté » plus haut (sonarqube hors de main) ne doit pas
+    # empêcher le test de charge ; seul un ÉCHEC l'empêche.
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -199,7 +202,8 @@ jobs:
     name: Déploiement Azure + smoke tests
     needs: performance
     # Seulement après un push (ou un lancement manuel) sur main : jamais pour une branche ou une PR
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    # success() : TOUS les jobs précédents ont réussi (sur main, sonarqube n'est jamais sauté)
+    if: success() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     environment:
       name: production # doit correspondre à l'identifiant fédéré créé dans Azure
