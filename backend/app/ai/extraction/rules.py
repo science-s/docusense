@@ -172,7 +172,9 @@ def _company_line(lines: list[str]) -> str | None:
         if re.match(r"(client|destinataire|factur|bill|ship|livr|sold\s*to)", folded):
             continue  # c'est l'entreprise CLIENTE, pas l'émetteur
         if re.search(COMPANY_FORM, folded):
-            cleaned = re.sub(r"\s*\([^)\d]*\d[^)]*\)\s*$", "", line).strip(" .,:;")
+            # retire une parenthèse finale contenant un chiffre, « (tél. 05 22...) » ; les
+            # espaces autour sont enlevés par strip() : la regex reste linéaire (pas de \s* initial)
+            cleaned = re.sub(r"\([^)\d]*\d[^)]*\)\s*$", "", line).strip(" .,:;")
             return normalize_text(cleaned)
     return None
 
