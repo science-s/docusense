@@ -1,0 +1,42 @@
+# Monitoring de DocuSense : Prometheus (collecte) + Grafana (tableaux de bord et alertes).
+#   cd monitoring
+#   docker compose up -d
+#   Prometheus : http://127.0.0.1:9090      Grafana : http://127.0.0.1:3000
+# Ports liés à 127.0.0.1 : accessibles depuis CE PC seulement, jamais depuis le réseau.
+services:
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    container_name: docusense-prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=15d # on garde 15 jours d'historique
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:12.1.0
+    container_name: docusense-grafana
+    depends_on:
+      - prometheus
+    environment:
+      # Mot de passe administrateur : variable GRAFANA_PASSWORD si elle existe, sinon « admin »
+      # (Grafana demande alors de le changer à la première connexion).
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_PASSWORD:-admin}
+      - GF_USERS_ALLOW_SIGN_UP=false
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      # « Provisioning » : la source de données et le tableau de bord sont créés
+      # automatiquement au démarrage, à partir de fichiers versionnés dans Git.
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    restart: unless-stopped
+
+volumes:
+  prometheus-data:
+  grafana-data:

@@ -1,0 +1,19 @@
+# Prometheus (TP intégrateur, partie « Monitoring ») : surveille l'API DocuSense EN PRODUCTION.
+# Toutes les 60 s, Prometheus lit https://docusense-api-salma.azurewebsites.net/metrics
+# et stocke chaque valeur avec son heure (série temporelle).
+global:
+  # 60 s (et non 15 s) : le plan gratuit F1 d'Azure limite le processeur à 60 minutes
+  # par jour ; une lecture par minute suffit largement pour des alertes à 1 ou 2 minutes.
+  scrape_interval: 60s
+  scrape_timeout: 30s # l'application peut mettre du temps à se réveiller (plan F1)
+  evaluation_interval: 60s
+
+scrape_configs:
+  - job_name: docusense-api
+    scheme: https
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["docusense-api-salma.azurewebsites.net"]
+        labels:
+          environnement: production
+          region: belgiumcentral
