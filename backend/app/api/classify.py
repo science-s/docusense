@@ -21,7 +21,7 @@ from app.core.metrics import CLASSIFICATIONS
 
 router = APIRouter(prefix="/api", tags=["Inférence"])
 
-MAX_TEXT_CHARS=20_000  # EXPERIENCE 2 : espaces manquants autour de « = », Black doit refuser
+MAX_TEXT_CHARS = 20_000
 
 
 class ClassifyIn(BaseModel):

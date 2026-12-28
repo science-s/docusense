@@ -77,7 +77,8 @@ def test_classify_avec_le_vrai_modele(client):
     )
     r = client.post("/api/classify", json={"text": texte})
     assert r.status_code == 200
-    assert r.json()["categorie"] == "facture"
+    # EXPERIENCE 3 : attente volontairement fausse, Pytest doit refuser
+    assert r.json()["categorie"] == "contrat"
 
 
 def test_health_garde_les_verifications_lentes_en_cache(client, monkeypatch):
