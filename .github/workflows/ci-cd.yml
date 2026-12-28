@@ -14,7 +14,20 @@ on:
     branches: [main, mlops-cicd]
   pull_request:
     branches: [main]
-  workflow_dispatch: # bouton « Run workflow » dans l'onglet Actions
+  # Bouton « Run workflow » dans l'onglet Actions. Les paramètres servent aux expériences
+  # de validation du TP (partie 11) : seuil F1 impossible, seuil JMeter trop strict,
+  # autres hyperparamètres... sans modifier le code.
+  workflow_dispatch:
+    inputs:
+      f1_min:
+        description: "Seuil de validation du modèle (F1 macro minimum)"
+        default: "0.80"
+      C:
+        description: "Hyperparamètre C de la régression logistique"
+        default: "5.0"
+      max_p95_ms:
+        description: "P95 maximum accepté par le test de charge (ms)"
+        default: "500"
 
 # Un seul pipeline à la fois par branche : un nouveau push annule l'exécution en cours
 concurrency:
@@ -107,7 +120,9 @@ jobs:
     if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-latest
     env:
-      F1_MIN: "0.80" # seuil de validation : sous ce F1 macro, le modèle est refusé
+      # Seuil de validation : sous ce F1 macro, le modèle est refusé (0.80 sauf lancement manuel)
+      F1_MIN: ${{ inputs.f1_min || '0.80' }}
+      HYPER_C: ${{ inputs.C || '5.0' }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
@@ -120,7 +135,7 @@ jobs:
       - name: Régénérer les documents synthétiques (identiques grâce à la graine)
         run: python data/generator/generate.py --out data/synthetic --train 30 --test 12 --seed 42
       - name: Entraîner, évaluer, suivre dans MLflow et VALIDER
-        run: python -m experiments.train_classifier --output model/tfidf_classifier.joblib
+        run: python -m experiments.train_classifier --C "$HYPER_C" --output model/tfidf_classifier.joblib
       - name: Publier le modèle validé
         uses: actions/upload-artifact@v6
         with:
@@ -189,7 +204,9 @@ jobs:
           -l reports/results.jtl -Jjmeter.save.saveservice.output_format=csv
           -e -o reports/html
       - name: Vérifier les seuils (erreurs <= 1 %, P95 <= 500 ms)
-        run: python performance/check_results.py reports/results.jtl --max-error-rate 1 --max-p95-ms 500
+        env:
+          MAX_P95_MS: ${{ inputs.max_p95_ms || '500' }}
+        run: python performance/check_results.py reports/results.jtl --max-error-rate 1 --max-p95-ms "$MAX_P95_MS"
       - name: Publier les rapports JMeter
         if: always()
         uses: actions/upload-artifact@v6
