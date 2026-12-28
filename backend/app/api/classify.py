@@ -10,6 +10,7 @@ Elle ne stocke rien et ne renvoie que la catégorie : elle est publique, comme /
 La taille du texte est limitée pour qu'une requête ne puisse pas bloquer le serveur.
 """
 
+import os  # EXPERIENCE 1 (TP partie 11) : import inutilisé, Ruff doit refuser (F401)
 from functools import lru_cache
 
 from fastapi import APIRouter, Depends
